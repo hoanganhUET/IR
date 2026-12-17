@@ -92,3 +92,34 @@ python scripts/crawl_domain_datasets.py --stage 1 --overwrite --save-raw --merge
   * `wildguardmix` (`allenai/wildguardmix`)
 * **Thống kê bộ dữ liệu sạch hiện có (`data/domain/`):** 54/54 cấu hình non-gated tải thành công (`status = ok`), tổng cộng **888.403** bản ghi riêng lẻ → **724.575** bản ghi sau khi gộp & khử trùng lặp trong `data/domain/all_normalized.jsonl` (`easy`: 242.339 | `medium`: 373.911 | `hard`: 108.325).
 
+### 6. Bộ dữ liệu cân bằng 8 Domain sẵn sàng cho Empirical Labeling (`data/balanced/`)
+* **Thiết kế & Phân bố chuẩn (Đã Audit PASS):**
+  * Phủ đủ **8 nhóm Domain (A–H)** (`5.000 mẫu/domain × 8 = 40.000 mẫu`): `train` **32.000** (`25.000` Open / `7.000` MCQ), `validation` **4.000** (`3.125` Open / `875` MCQ), `test` **4.000** (`3.125` Open / `875` MCQ).
+  * **Tỷ lệ Tự luận (Open-Ended) 78,1% (`31.250`) : Hard Shuffled MCQ 21,9% (`8.750`)** — khớp tuyệt đối `3.750 Open / 1.250 MCQ` (75% / 25%) trên cả 7 domain kiến thức–suy luận–luật–tài chính và `5.000 Open / 0 MCQ` (100% Open) ở `coding`.
+  * **Đa dạng hóa nguồn (35 nguồn con sạch, không còn lệch 1 nguồn duy nhất):**
+    * **Math (`5.000`):** `gsm8k` (1.431), `aqua_rat` (1.250), `ncert_math` (1.006), `hendrycks_math` (905, đã trích `\boxed{...}`), `svamp` (408).
+    * **Physics (`5.000`):** `camel_physics` (2.377), `osr_physics_open` (1.373), `ai2_arc` (709), `osr_physics` (541).
+    * **Biology (`5.000`):** `camel_biology` (1.905), `osr_biology_open` (1.845), `osr_biology` (1.250).
+    * **Chemistry & STEM (`5.000`):** `camel_chemistry` (2.070), `osr_chemistry_open` (1.680), `osr_chemistry` (1.250).
+    * **Medicine (`5.000`):** `medical_o1` (1.249), `medquad` (1.047), `medmcqa` (957), `medqa_open` (800), `pubmedqa` (654), `medqa` (293).
+    * **Coding (`5.000`):** `code_alpaca` (2.479), `magicoder` (1.653), `taco_verified` (800, lọc bỏ bài có hình `picture_num > 0`), `mbpp_train` (68).
+    * **Reasoning / Long-Ctx (`5.000`):** `triviaqa` (1.665), `race_high_open` (1.515), `hellaswag` (667), `race_high` (583), `hotpotqa` (570).
+    * **Law / Finance / Social (`5.000`):** `legal_qa` (1.627), `finance_alpaca` (1.579), `case_hold` (1.250), `finqa` (530, đã ghép đủ ngữ cảnh + bảng `Table:` dạng `" | "`), `legalbench` (14, chỉ giữ config QA tự thân kèm ngữ cảnh).
+  * **Làm sạch & chuẩn hóa toàn diện:**
+    * Tự động chuyển MCQ đủ dữ kiện thành tự luận (`osr_*_open`, `medqa_open`, `race_high_open`); loại bỏ `SciQ`, `ARC-Easy`, `WinoGrande` 2 lựa chọn, câu học thuộc ngắn (`medmcqa < 100` ký tự / nhãn đề thi, `medquad < 45` ký tự), loại 100% ký tự CJK ở cả `prompt` lẫn `answer_text` (`0` mẫu CJK), `0` mẫu chứa `[asy]`, `0` prompt `< 25` ký tự.
+    * Shuffle cố định `choices` theo hash `id` cho toàn bộ 10 nguồn MCQ (`answer_index` phân bố phẳng hoàn toàn).
+    * Không gán nhãn `difficulty` tĩnh — sẵn sàng cho bước empirical labeling trên dàn model open-source & frontier (`Gemini`, `Claude`, `GPT`).
+  * **Chống rò rỉ dữ liệu nghiêm ngặt (`check_balance --strict-holdouts` PASS, 43/43 unit test PASS):** Chỉ mục nén `uint64` (windowed 13-gram, đỉnh RAM ~2 GiB) bảo vệ **269.551** mẫu eval/holdout (**23.715.780** 13-gram duy nhất từ `RouteWorks/RouterArena` + toàn bộ split eval & 33 benchmark eval-only trong `data/domain/`), đã loại **11.971** mẫu trùng 13-gram, **136** mẫu trùng exact và **727** mẫu trùng template/format.
+* **Lệnh tái tạo & kiểm tra (chạy tách từng lệnh để giữ RAM ổn định ~2 GiB):**
+```bash
+# Bước 1: Tải các file train bổ trợ (CAMEL-AI, OpenSciReasoning, MedQuAD, Medical-O1, NCERT, AQuA-RAT, CodeAlpaca, Magicoder, TACO-verified, MBPP, RACE-High, CaseHOLD, Finance-Alpaca, Open-Australian-Legal-QA) và holdout RouterArena
+.venv/bin/python -m scripts.balance_dataset --download --prepare-only
+
+# Bước 2: Build bộ cân bằng 8 domain (mặc định 5.000 mẫu/domain = 40.000 mẫu)
+.venv/bin/python -m scripts.balance_dataset --per-domain 5000
+
+# Bước 3: Audit chống rò rỉ chéo split, kiểm tra tính nhất quán MCQ và khớp phân bố
+.venv/bin/python -m scripts.check_balance --strict-holdouts
+```
+
+

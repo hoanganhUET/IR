@@ -89,6 +89,29 @@ class QualityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 screen(merged, [external])
 
+    def test_compact_index_matches_dynamic(self):
+        from scripts.screen_training import Index, questions
+
+        dyn, comp = Index(compact=False), Index(compact=True)
+        tail_q = "What is the exact largest positive real eigenvalue of this symmetric square matrix today?"
+        long_doc = " ".join(f"tok{i}" for i in range(1500)) + " " + tail_q
+        for row in (
+            {"prompt": "Short exact prompt?"},
+            {"prompt": long_doc},
+        ):
+            t = questions(row)
+            dyn.add(t)
+            comp.add(t)
+        comp.freeze()
+        for probe, expected in (
+            ({"prompt": "short exact prompt?"}, "exact"),
+            ({"prompt": f"prefix {tail_q} suffix"}, "shared_13gram"),
+            ({"prompt": "completely unrelated prompt with zero overlapping tokens anywhere here"}, None),
+        ):
+            t = questions(probe)
+            self.assertEqual(dyn.match(t), expected)
+            self.assertEqual(comp.match(t), expected)
+
 
 class DownloadedSchemaTests(unittest.TestCase):
     def test_svamp_equation(self):
@@ -136,3 +159,28 @@ class DownloadedSchemaTests(unittest.TestCase):
                                             metadata=dict(Body="4 apples.", Question="How many?")))), 1)
         r = normalize(dict(question="Q?", answer="details #### 42"))
         self.assertEqual(r["answer_text"], "42")
+        hm = normalize(
+            dict(problem="Solve x.", solution="Step 1 [asy]draw((0,0));[/asy] Thus \\boxed{\\frac{3}{4}}."),
+            "hendrycks_math",
+        )
+        self.assertEqual(hm["answer_text"], "\\frac{3}{4}")
+        fq = normalize(
+            dict(
+                pre_text=["Company X revenue summary."],
+                table=[["Year", "Rev"], ["2020", "100"], ["2021", "125"]],
+                post_text=["All figures in USD millions."],
+                question="What was the growth?",
+                answer="25%",
+            ),
+            "finqa",
+        )
+        self.assertIn("Year | Rev", fq["prompt"])
+        self.assertIn("Company X revenue summary.", fq["prompt"])
+        self.assertIn("Question: What was the growth?", fq["prompt"])
+        self.assertEqual(fq["answer_text"], "25%")
+        lb = normalize(
+            dict(contract="Clause 1: No resale.", question="Is resale allowed?", answer="No"),
+            "legalbench",
+        )
+        self.assertIn("Clause 1: No resale.", lb["prompt"])
+        self.assertIn("Question: Is resale allowed?", lb["prompt"])

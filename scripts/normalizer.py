@@ -191,10 +191,16 @@ def _join_non_empty(parts: Iterable[Optional[str]], sep: str = "\n\n") -> str:
     return sep.join(cleaned)
 
 
+_CTRL_CF_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+
+
 def clean_text(text: str) -> str:
-    text = html.unescape(text)
-    text = "".join(c for c in text if c in "\t\n\r" or unicodedata.category(c) not in {"Cc", "Cf"})
-    return unicodedata.normalize("NFC", text).strip()
+    if "&" in text:
+        text = html.unescape(text)
+    text = _CTRL_CF_RE.sub("", text)
+    if not text.isascii():
+        text = unicodedata.normalize("NFC", text)
+    return text.strip()
 
 
 def has_media(value: Any) -> bool:
@@ -323,11 +329,51 @@ def _extract_choices(row: Dict[str, Any], prompt: str) -> Optional[List[str]]:
     return None
 
 
+def _format_finqa_prompt(row: Dict[str, Any]) -> str:
+    """Reconstruct complete FinQA prompt with pre_text, clean table rows, post_text, and question."""
+    parts: List[str] = []
+    pre = row.get("pre_text")
+    if isinstance(pre, list) and pre:
+        text = " ".join(str(x).strip() for x in pre if str(x).strip())
+        if text:
+            parts.append(text)
+    table = row.get("table")
+    if isinstance(table, list) and table:
+        lines: List[str] = []
+        for trow in table:
+            if isinstance(trow, list) and trow:
+                cells = [str(c).strip().replace("|", "/") for c in trow]
+                lines.append(" | ".join(cells))
+        if lines:
+            parts.append("Table:\n" + "\n".join(lines))
+    post = row.get("post_text")
+    if isinstance(post, list) and post:
+        text = " ".join(str(x).strip() for x in post if str(x).strip())
+        if text:
+            parts.append(text)
+    q = _format_messages(row.get("question"))
+    if not q:
+        raise InvalidPrompt("empty finqa question")
+    parts.append(f"Question: {q}")
+    return "\n\n".join(parts)
+
+
 def _extract_prompt(spec: DatasetSpec, row: Dict[str, Any]) -> str:
     """Extract the user-facing prompt string across all Group 1 dataset formats."""
     for key in ("question", "Question"):
         if key in row and not _format_messages(row[key]):
             raise InvalidPrompt(f"empty {key}")
+    # FinQA: pre_text + Markdown table + post_text + question
+    if spec.key == "finqa" and ("table" in row or "pre_text" in row) and "question" in row:
+        return _format_finqa_prompt(row)
+    # LegalBench QA configs with separate clause/contract text + question
+    if spec.key == "legalbench":
+        if "contract" in row and "question" in row:
+            return _join_non_empty([f"Contract: {_format_messages(row['contract'])}", f"Question: {_format_messages(row['question'])}"])
+        if "text" in row and "question" in row:
+            return _join_non_empty([f"Excerpt: {_format_messages(row['text'])}", f"Question: {_format_messages(row['question'])}"])
+        if "contract" in row and not row.get("question"):
+            return _format_messages(row["contract"])
     # SVAMP: Body + Question
     if "Body" in row and "Question" in row:
         return _join_non_empty([row.get("Body"), row.get("Question")])
@@ -453,6 +499,32 @@ def _extract_answer(row: Dict[str, Any], choices: Optional[List[str]]) -> Option
     return None
 
 
+def extract_boxed(text: str) -> Optional[str]:
+    """Extract the last balanced \\boxed{...} expression from a LaTeX math solution."""
+    if not text:
+        return None
+    idx = text.rfind("\\boxed{")
+    if idx < 0:
+        m = re.search(r"\\boxed\s+([^\s.$,]+)", text)
+        return clean_text(m.group(1)) or None if m else None
+    i = idx + len("\\boxed{")
+    depth = 1
+    out: List[str] = []
+    while i < len(text) and depth > 0:
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        out.append(ch)
+        i += 1
+    if depth != 0 or not out:
+        return None
+    return clean_text("".join(out)) or None
+
+
 def _svamp_number(node):
     """Evaluate only the numeric arithmetic used by SVAMP. Never execute dataset code."""
     if isinstance(node, ast.Constant) and type(node.value) in (int, float):
@@ -538,6 +610,10 @@ def normalize_record(
     answer_index, answer_text = _reference(spec, row, choices, answer)
     if spec.key == "gsm8k" and answer and "####" in answer:
         answer_text = answer.rsplit("####", 1)[1].strip() or None
+    elif spec.key in {"hendrycks_math", "math_500"} and answer_text and "\\boxed" in answer_text:
+        boxed = extract_boxed(answer_text)
+        if boxed:
+            answer_text = boxed
     if spec.task_type == "mcq" and not choices:
         answer_text = None
     status = "ok" if answer_text else ("unresolved" if answer else "missing")
