@@ -175,7 +175,19 @@ class Index:
         if self._sorted is None or self._sorted.size == 0:
             self._sorted = chunk
         else:
-            self._sorted = np.unique(np.concatenate((self._sorted, chunk)))
+            merged = np.concatenate((self._sorted, chunk))
+            del chunk
+            self._sorted = None
+            merged.sort()
+            if merged.size > 1:
+                mask = np.empty(merged.size, dtype=bool)
+                mask[0] = True
+                mask[1:] = merged[1:] != merged[:-1]
+                self._sorted = merged[mask]
+                del mask
+            else:
+                self._sorted = merged
+            del merged
 
     def freeze(self):
         self._flush()
@@ -187,7 +199,7 @@ class Index:
             if self.compact:
                 for window in _gram_windows(tokens):
                     self._buf.frombytes(_window_grams_np(window).tobytes())
-                if len(self._buf) >= 2_000_000:
+                if len(self._buf) >= 1_000_000:
                     self._flush()
             else:
                 self.fragments.update(grams(tokens))

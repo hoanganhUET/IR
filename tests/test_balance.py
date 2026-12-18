@@ -68,6 +68,74 @@ class BalanceTests(unittest.TestCase):
             )
         )
 
+    def test_race_open_and_aqua_prefix_filters(self):
+        self.assertTrue(
+            b.is_convertible_race_open(
+                "How many tips does the author give on career management in the article?",
+                "4.",
+            )
+        )
+        self.assertFalse(
+            b.is_convertible_race_open(
+                "We can conclude from what Charles Vest says that   _  .",
+                "improving science education helps the economy",
+            )
+        )
+        self.assertFalse(
+            b.is_convertible_race_open(
+                "What is TRUE about the earthquake according to the passage?",
+                "It caused yet another natural disaster.",
+            )
+        )
+        self.assertEqual(b._clean_aqua_choice("A)(a) $5,000"), "$5,000")
+        self.assertEqual(b._clean_aqua_choice("B)b) 601"), "601")
+        self.assertEqual(b._clean_aqua_choice("B)(b) 4/9"), "4/9")
+        self.assertEqual(b._clean_aqua_choice("D)d)\t$ 5,400"), "$ 5,400")
+        self.assertEqual(b._clean_aqua_choice("C)C. 14"), "14")
+        self.assertEqual(
+            b._clean_aqua_choice("A)(a) x=0, (b) y=1"),
+            "(a) x=0, (b) y=1",
+        )
+        self.assertTrue(b._is_letter_only_choices(["A", "B", "C", "D"]))
+        self.assertFalse(b._is_letter_only_choices(["A", "B", "Vitamin C", "D"]))
+        self.assertTrue(bool(b.AI_REFUSAL_RE.search("As an AI language model, I cannot directly analyze this.")))
+        self.assertTrue(bool(b.DEGEN_REPEAT_RE.search("header\n" + "|\n" * 12)))
+        self.assertFalse(
+            b.is_convertible_to_open(
+                "According to Hill's Muscle Model, which statement is correct?",
+                "Force production decreases as contraction velocity increases",
+            )
+        )
+        self.assertFalse(
+            b.is_convertible_to_open(
+                "Of the following medication, which most likely contributed to this presentation?",
+                "Pioglitazone",
+            )
+        )
+        self.assertTrue(bool(b.TACO_IMAGE_RE.search("See the grid shown in the figure below.")))
+        self.assertTrue(bool(b.TACO_IMAGE_RE.search("![board](https://example.com/a.png)")))
+
+    def test_oversize_eval_jsonl_streaming_skips_blob_preserves_question(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "normalized.jsonl"
+            big_blob = "X" * (b._OVERSIZE_LINE_BYTES + 200_000)
+            row = {
+                "id": "livecodebench:default:train:0",
+                "dataset": "livecodebench",
+                "repo_id": "PrimeIntellect/LiveCodeBench-v5",
+                "split": "train",
+                "prompt": "Find the shortest path in a weighted graph.",
+                "metadata": {"question": "What is the shortest path?", "blob": big_blob},
+            }
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            items = list(b._iter_eval_jsonl_light(path, is_eval_only=True))
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["prompt"], row["prompt"])
+            self.assertEqual(items[0]["metadata"].get("question"), "What is the shortest path?")
+            self.assertNotIn("blob", items[0]["metadata"])
+
     def test_stratified_splits_and_audit(self):
         pool = []
         for d in b.DOMAINS:

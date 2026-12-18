@@ -122,26 +122,45 @@ NCERT_SUBJECT_PREFIXES = {
 PREFIX = "Solve the following problem. Make sure to put the answer (and only answer) inside \\boxed{}."
 BAD = re.compile(
     r"(?i)\b(?:see|shown in|refer to|following|below) (?:the )?(?:figure|image|diagram)\b|"
-    r"(?:figure|diagram|image) (?:below|above|shown|provided)|[一-龥]|<image>|!\[.*?\]\(|\[asy\]|"
-    r"(?:^|\n)\s*(?:solution|correct answer|answer)\s*:"
+    r"(?:figure|diagram|image) (?:below|above|shown|provided)|\b(?:in the picture|the picture shows)\b|"
+    r"[一-龥]|<image>|!\[.*?\]\(|\[asy\]|(?:^|\n)\s*(?:solution|correct answer|answer)\s*:"
 )
+
+AI_REFUSAL_RE = re.compile(
+    r"(?i)\b(?:as an ai|i am an ai|i cannot answer|i'm sorry,?\s*(?:but )?i (?:cannot|can't)|"
+    r"i apologize,?\s*(?:but )?i|cannot provide medical advice|not enough information provided)\b"
+)
+
+DEGEN_REPEAT_RE = re.compile(r"(.{1,6}\n)\1{8,}")
+
+
+def _is_letter_only_choices(choices: Optional[List[str]]) -> bool:
+    """Detect missing-image MCQs whose choices are only bare letters like ['A', 'B', 'C', 'D']."""
+    return bool(choices) and all(len(str(c).strip()) == 1 and str(c).strip().upper() in "ABCDE" for c in choices)
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 # Detects stems that explicitly depend on reading the multiple-choice option list
 OPTION_DEPENDENT_RE = re.compile(
     r"(?i)\b(?:"
-    r"which (?:one |ones |\w+ )?of the following|the following (?:statements?|options?|choices?|pairs?|reactions?|"
+    r"which (?:one |ones |\w+ )?of the following|(?:of|from|among) the following|"
+    r"the following (?:statements?|options?|choices?|pairs?|reactions?|"
     r"equations?|processes?|conditions?|factors?|properties|characteristics|graphs?|expressions?|assertions?|"
     r"descriptions?|combinations?|sequences?|mechanisms?|scenarios?|conclusions?|explanations?|findings?|diagrams?|"
     r"drugs?|tests?|numbers?)|"
     r"following (?:statements?|options?|choices?|pairs?|reactions?|equations?|"
     r"processes?|conditions?|factors?|properties|characteristics|graphs?|expressions?|assertions?|"
     r"descriptions?|combinations?|sequences?|mechanisms?|scenarios?|conclusions?|explanations?|findings?)|"
+    r"which (?:statement|option|choice|description|explanation|conclusion|scenario|assertion|"
+    r"graph|diagram|equation|expression|pair|combination|sequence|reaction|mechanism|"
+    r"condition|factor|property|characteristic|finding|outcome|response|action|"
+    r"one|of these|of the above|is true|is false|is correct|is incorrect|is not|best describes|"
+    r"best explains|best represents|most accurately|most likely|most appropriate)|"
+    r"the above statements?|statements? (?:i|1) and (?:ii|2)|both (?:i|1) and (?:ii|2)|"
     r"select the (?:correct|best|most|appropriate|false|incorrect)|"
     r"choose the (?:correct|best|most|appropriate|false|incorrect)|"
     r"identify the (?:correct|false|incorrect)|"
-    r"all of the (?:following|above)|none of the (?:following|above)|among the following|"
+    r"all of the (?:following|above)|none of the (?:following|above)|"
     r"true or false|correct statement|incorrect statement|false statement|not true|not correct|except"
     r")\b|_{3,}"
 )
@@ -155,6 +174,49 @@ OPTION_REF_ANSWER_RE = re.compile(
 DIRECT_QUESTION_RE = re.compile(
     r"(?i)(?:\?\s*$|\b(?:calculate|compute|determine|find|evaluate|estimate|derive|solve|what|how many|how much)\b)"
 )
+
+# Finance-Alpaca appends ~52k generic Stanford Alpaca rows after row ~17,100 (first 17,000 are ~98.5% pure FiQA finance).
+FINANCE_ALPACA_MAX_IDX = 17000
+
+AQUA_PREFIX_RE = re.compile(r"^\s*(?:\([A-Ea-e]\)|[A-Ea-e]\s*[).:\]])\s*")
+
+
+def _clean_aqua_choice(raw: str) -> str:
+    """Strip AQuA-RAT option prefix (including nested double prefixes like 'A)(a) $5,000' or 'B)b) 601')."""
+    s = clean_text(AQUA_PREFIX_RE.sub("", str(raw)))
+    if not re.search(r"(?i)(?:\(b\)|\bb\))", s[3:]):
+        s = clean_text(AQUA_PREFIX_RE.sub("", s))
+    return s
+
+TACO_IMAGE_RE = re.compile(
+    r"(?i)(?:!\[|<img|\[asy\]|\b(?:shown in the figure|in the figure below|the diagram below|"
+    r"see figure|refer to the figure|as shown below|the graph below|the picture below)\b)"
+)
+
+# RACE-High questions that are ambiguous or cloze-style without the 4 MCQ options
+RACE_AMBIGUOUS_OPEN_RE = re.compile(
+    r"(?i)(?:_|best title|main idea|mainly (?:about|tells?|talks?)|"
+    r"can be inferred|we can (?:infer|conclude|learn)|can learn from|"
+    r"(?:what|which) is true|not mentioned|according to the passage,?\s*which|"
+    r"if the passage continues|most probably|probably comes from|written for|purpose of the passage|"
+    r"author.?s attitude|tone of the passage|best describes|most properly put|put the sentence|"
+    r"refers to|underlined word|closest in meaning|can replace|stands for)"
+)
+
+RACE_STRICT_WH_RE = re.compile(
+    r"(?i)^(?:who|when|where|why|how (?:many|much|long|old|far)|"
+    r"what(?:'s| is| was| are| were| did| does| do| kind of| year| time| name| color| percentage| number))\b"
+)
+
+
+def is_convertible_race_open(query: str, answer_text: str) -> bool:
+    """Only convert unambiguous, non-cloze WH reading-comprehension questions from RACE-High to Open-Ended."""
+    q = query.strip()
+    if not q.endswith("?") or "_" in q:
+        return False
+    if RACE_AMBIGUOUS_OPEN_RE.search(q) or not RACE_STRICT_WH_RE.match(q):
+        return False
+    return is_convertible_to_open(q, answer_text)
 
 
 def shuffle_mcq(record_id: str, choices: List[str], answer_index: int) -> Tuple[List[str], int, str]:
@@ -348,6 +410,129 @@ def science_row(row: Dict[str, Any], subject: str) -> Optional[Dict[str, Any]]:
     )
 
 
+_OVERSIZE_LINE_BYTES = 1_048_576
+_META_MARKER = b', "metadata": {'
+_META_HEAD_BYTES = 8192
+_META_Q_FIELD_RE = re.compile(r'"(question|Question|input)"\s*:\s*"')
+
+
+def _parse_oversize_eval_line(head_bytes: bytes, meta_pos: int, meta_head_bytes: bytes) -> Optional[Dict[str, Any]]:
+    """Parse top-level fields + short metadata question keys from multi-MB JSONL lines without allocating huge blobs."""
+    if meta_pos != -1:
+        try:
+            obj = json.loads(head_bytes[:meta_pos].decode("utf-8", errors="replace") + "}")
+        except Exception:
+            return None
+        if isinstance(obj, dict):
+            if meta_head_bytes:
+                mh = meta_head_bytes.decode("utf-8", errors="replace")
+                dec = json.JSONDecoder()
+                extracted: Dict[str, str] = {}
+                for m in _META_Q_FIELD_RE.finditer(mh):
+                    key = m.group(1)
+                    if key in extracted:
+                        continue
+                    try:
+                        val, _ = dec.raw_decode(mh, m.end() - 1)
+                        if isinstance(val, str) and val.strip():
+                            extracted[key] = val
+                    except Exception:
+                        pass
+                if extracted:
+                    obj["metadata"] = extracted
+            return obj
+        return None
+    try:
+        obj = json.loads(head_bytes.decode("utf-8", errors="replace"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _iter_eval_jsonl_light(jsonl_path: Path, is_eval_only: bool) -> Iterable[Dict[str, Any]]:
+    """Stream eval rows from normalized.jsonl in 1MB chunks without loading 200MB+ metadata blobs into RAM."""
+    chunk_size = 1 << 20
+    buf = bytearray()
+    meta_pos = -1
+    meta_head = bytearray()
+    skipping_tail = False
+
+    def _emit() -> Optional[Dict[str, Any]]:
+        nonlocal buf, meta_pos, meta_head, skipping_tail
+        if not buf:
+            meta_pos = -1
+            meta_head.clear()
+            skipping_tail = False
+            return None
+        raw = bytes(buf)
+        mpos = meta_pos
+        mhead = bytes(meta_head)
+        was_skipped = skipping_tail
+        buf.clear()
+        meta_pos = -1
+        meta_head.clear()
+        skipping_tail = False
+        if not raw.strip():
+            return None
+        if not is_eval_only and b'"split": "train"' in raw[:4096]:
+            return None
+        if was_skipped or len(raw) > _OVERSIZE_LINE_BYTES:
+            return _parse_oversize_eval_line(raw, mpos, mhead)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return _parse_oversize_eval_line(raw, mpos, mhead)
+
+    def _feed_segment(seg: bytes) -> None:
+        nonlocal meta_pos, skipping_tail
+        if not seg:
+            return
+        if skipping_tail:
+            if len(meta_head) < _META_HEAD_BYTES:
+                need = _META_HEAD_BYTES - len(meta_head)
+                meta_head.extend(seg[:need])
+            return
+        prev_len = len(buf)
+        buf.extend(seg)
+        if meta_pos == -1:
+            search_from = max(0, prev_len - len(_META_MARKER))
+            found = buf.find(_META_MARKER, search_from)
+            if found != -1:
+                # Confirm this marker sits outside prompt string by testing small prefixes only when oversized
+                meta_pos = found
+        if meta_pos != -1 and len(buf) > _OVERSIZE_LINE_BYTES:
+            # Verify truncation parses cleanly; if marker was inside prompt text, keep scanning for the real marker
+            try:
+                json.loads(bytes(buf[:meta_pos]).decode("utf-8", errors="replace") + "}")
+                after = meta_pos + len(_META_MARKER)
+                meta_head.extend(buf[after : after + _META_HEAD_BYTES])
+                del buf[meta_pos:]
+                skipping_tail = True
+            except Exception:
+                nxt = buf.find(_META_MARKER, meta_pos + len(_META_MARKER))
+                meta_pos = nxt
+
+    with jsonl_path.open("rb") as stream:
+        while True:
+            chunk = stream.read(chunk_size)
+            if not chunk:
+                break
+            start = 0
+            while True:
+                nl = chunk.find(b"\n", start)
+                if nl == -1:
+                    _feed_segment(chunk[start:])
+                    break
+                _feed_segment(chunk[start:nl])
+                rec = _emit()
+                if rec is not None and not training(rec):
+                    yield rec
+                start = nl + 1
+    rec = _emit()
+    if rec is not None and not training(rec):
+        yield rec
+
+
 def _iter_local_raw_eval_rows() -> Iterable[Dict[str, Any]]:
     """Fast streaming read of non-training (eval/holdout) rows without running heavy re-normalization."""
     reviewed = BASE / "reviewed" / "all_normalized.jsonl"
@@ -376,15 +561,7 @@ def _iter_local_raw_eval_rows() -> Iterable[Dict[str, Any]]:
                     continue
             except Exception:
                 pass
-        with jsonl_path.open("r", encoding="utf-8") as stream:
-            for line in stream:
-                if not line.strip():
-                    continue
-                if not is_eval_only and '"split": "train"' in line:
-                    continue
-                r = json.loads(line)
-                if not training(r):
-                    yield r
+        yield from _iter_eval_jsonl_light(jsonl_path, is_eval_only=is_eval_only)
 
 
 def _iter_local_train_rows() -> Iterable[Dict[str, Any]]:
@@ -599,7 +776,7 @@ def supplements(stats: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
             letter_idx = "ABCDE".index(correct_letter)
             if letter_idx >= len(raw_opts):
                 continue
-            cleaned_opts = [clean_text(re.sub(r"^[A-Ea-e]\s*[):.]\s*", "", str(o))) for o in raw_opts]
+            cleaned_opts = [_clean_aqua_choice(o) for o in raw_opts]
             if not all(cleaned_opts) or len({" ".join(o.split()) for o in cleaned_opts}) != len(cleaned_opts):
                 continue
             rec_id = f"aqua_rat:train:{idx}"
@@ -690,7 +867,7 @@ def supplements(stats: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
                     if isinstance(s, str) and 20 <= len(s.strip()) <= 3500:
                         sol = s.strip()
                         break
-            if len(q) < 40 or len(q) > 4500 or not sol:
+            if len(q) < 40 or len(q) > 4500 or not sol or TACO_IMAGE_RE.search(q):
                 continue
             yield dict(
                 id=f"taco_verified:train:{idx}",
@@ -725,7 +902,7 @@ def supplements(stats: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
                 continue
             full_prompt = f"{art}\n\nQuestion: {query}"
             raw_ans = cleaned_opts[corr_idx]
-            if is_convertible_to_open(query, raw_ans):
+            if is_convertible_race_open(query, raw_ans):
                 yield dict(
                     id=f"race_high_open:train:{idx}",
                     dataset="race_high_open",
@@ -748,10 +925,12 @@ def supplements(stats: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
                     answer_text=ans_text,
                 )
 
-    # 6b. Finance-Alpaca (Open-Ended Finance Q&A) & Open Australian Legal QA (Open-Ended Statutory Law QA)
+    # 6b. Finance-Alpaca (pure FiQA finance slice: rows 0..17,000) & Open Australian Legal QA (with court snippet)
     fin_alp_path = folder / "finance_alpaca.parquet"
     if fin_alp_path.exists():
         for idx, r in enumerate(rows(fin_alp_path)):
+            if idx >= FINANCE_ALPACA_MAX_IDX:
+                break
             instr = clean_text(str(r.get("instruction") or ""))
             extra = clean_text(str(r.get("input") or ""))
             out = clean_text(str(r.get("output") or ""))
@@ -772,16 +951,22 @@ def supplements(stats: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
         for idx, r in enumerate(rows(legal_qa_path)):
             q = clean_text(str(r.get("question") or ""))
             a = clean_text(str(r.get("answer") or ""))
-            if len(q) >= 35 and 25 <= len(a) <= 2500 and not OPTION_DEPENDENT_RE.search(q):
-                yield dict(
-                    id=f"legal_qa:train:{idx}",
-                    dataset="legal_qa",
-                    domain="law_finance_social_safety",
-                    prompt=q,
-                    choices=None,
-                    answer_index=None,
-                    answer_text=a,
-                )
+            src = r.get("source")
+            doc_text = clean_text(str(src.get("text") or "")) if isinstance(src, dict) else ""
+            citation = clean_text(str(src.get("citation") or "")) if isinstance(src, dict) else ""
+            if len(q) < 35 or not doc_text or not (25 <= len(a) <= 2500) or OPTION_DEPENDENT_RE.search(q):
+                continue
+            header = f"Legal Document ({citation}):" if citation else "Legal Document:"
+            prompt = f"{header}\n{doc_text}\n\nQuestion: {q}"
+            yield dict(
+                id=f"legal_qa:train:{idx}",
+                dataset="legal_qa",
+                domain="law_finance_social_safety",
+                prompt=prompt,
+                choices=None,
+                answer_index=None,
+                answer_text=a,
+            )
 
     # 6. LexGLUE CaseHOLD (5-choice Legal Holding Reasoning MCQ, shuffled)
     case_hold_path = folder / "case_hold.parquet"
@@ -856,6 +1041,10 @@ def _prepare_local_candidate(r: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     ans_idx = r.get("answer_index")
     ans_text = r["answer_text"]
 
+    # Reject missing-figure MCQs whose options are bare image labels ['A', 'B', 'C', 'D']
+    if _is_letter_only_choices(choices):
+        return None
+
     # Convert self-contained USMLE clinical vignettes (MedQA) into Open-Ended clinical diagnosis questions
     if ds == "medqa" and choices and is_convertible_to_open(prompt, ans_text):
         return dict(
@@ -927,8 +1116,8 @@ def sample(rng: random.Random, quota: int, report: Dict[str, Any]) -> Iterable[D
         flush=True,
     )
 
-    # Keep bounded per-source reservoirs so peak RAM stays safely under ~700MB on desktop laptops
-    pool_cap = min(max(quota + 1500, 6000), 8000)
+    # Keep bounded per-source reservoirs so peak RAM stays safely under ~1GB on 14GiB laptops
+    pool_cap = min(max(quota * 3 // 4, 3200), 3600)
     open_pools: Dict[str, Dict[str, List[Dict[str, Any]]]] = {d: defaultdict(list) for d in DOMAINS}
     mcq_pools: Dict[str, Dict[str, List[Dict[str, Any]]]] = {d: defaultdict(list) for d in DOMAINS}
     seen_counts: Dict[Tuple[str, str, str], int] = defaultdict(int)
@@ -937,7 +1126,7 @@ def sample(rng: random.Random, quota: int, report: Dict[str, Any]) -> Iterable[D
     for item in _iter_local_train_candidates():
         fmt = "mcq" if item["choices"] is not None else "open"
         target = mcq_pools if fmt == "mcq" else open_pools
-        cap = 12000 if item["dataset"] == "hotpotqa" else pool_cap
+        cap = 8000 if item["dataset"] == "hotpotqa" else pool_cap
         _reservoir_push(
             target[item["domain"]][item["dataset"]],
             seen_counts,
@@ -978,7 +1167,16 @@ def sample(rng: random.Random, quota: int, report: Dict[str, Any]) -> Iterable[D
             q = item["prompt"]
             ans = item["answer_text"]
             template = re.sub(r"\d+", "#", " ".join(q.lower().split()))
-            bad_text = bool(CJK_RE.search(q) or CJK_RE.search(ans)) or (not is_code and bool(BAD.search(q)))
+            bad_text = (
+                "\ufffd" in q
+                or "\ufffd" in ans
+                or "\x00" in q
+                or "\x00" in ans
+                or bool(CJK_RE.search(q) or CJK_RE.search(ans))
+                or bool(AI_REFUSAL_RE.search(ans) or DEGEN_REPEAT_RE.search(ans))
+                or _is_letter_only_choices(item.get("choices"))
+                or (not is_code and bool(BAD.search(q)))
+            )
             if (
                 item["id"] in ids
                 or template in templates

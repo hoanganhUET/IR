@@ -87,43 +87,43 @@
     "physics": {
       "read": 19268,
       "parsed": 18471,
-      "open_converted": 7989,
-      "hard_mcq": 10482
+      "open_converted": 7449,
+      "hard_mcq": 11022
     },
     "biology": {
       "read": 19685,
       "parsed": 18808,
-      "open_converted": 7493,
-      "hard_mcq": 11315
+      "open_converted": 6183,
+      "hard_mcq": 12625
     },
     "chemistry": {
       "read": 19134,
       "parsed": 16670,
-      "open_converted": 5703,
-      "hard_mcq": 10967
+      "open_converted": 4699,
+      "hard_mcq": 11971
     }
   },
   "excluded": {
-    "shared_13gram": 11971,
-    "exact": 136,
-    "format_or_template": 727
+    "shared_13gram": 12710,
+    "format_or_template": 1106,
+    "exact": 57
   },
   "splits": {
     "train": {
       "total": 32000,
       "by_domain": {
-        "chemistry_stem": 4000,
         "biology": 4000,
+        "coding": 4000,
+        "chemistry_stem": 4000,
         "reasoning_instruction_tools_longctx": 4000,
         "physics": 4000,
-        "law_finance_social_safety": 4000,
-        "medicine": 4000,
         "math": 4000,
-        "coding": 4000
+        "medicine": 4000,
+        "law_finance_social_safety": 4000
       },
       "by_format": {
-        "mcq": 7000,
-        "open": 25000
+        "open": 25000,
+        "mcq": 7000
       }
     },
     "validation": {
@@ -131,12 +131,12 @@
       "by_domain": {
         "reasoning_instruction_tools_longctx": 500,
         "medicine": 500,
-        "biology": 500,
-        "math": 500,
-        "chemistry_stem": 500,
-        "physics": 500,
         "law_finance_social_safety": 500,
-        "coding": 500
+        "coding": 500,
+        "physics": 500,
+        "biology": 500,
+        "chemistry_stem": 500,
+        "math": 500
       },
       "by_format": {
         "open": 3125,
@@ -146,55 +146,55 @@
     "test": {
       "total": 4000,
       "by_domain": {
-        "medicine": 500,
-        "math": 500,
         "biology": 500,
-        "law_finance_social_safety": 500,
+        "medicine": 500,
         "physics": 500,
-        "chemistry_stem": 500,
+        "math": 500,
+        "reasoning_instruction_tools_longctx": 500,
         "coding": 500,
-        "reasoning_instruction_tools_longctx": 500
+        "law_finance_social_safety": 500,
+        "chemistry_stem": 500
       },
       "by_format": {
-        "mcq": 875,
-        "open": 3125
+        "open": 3125,
+        "mcq": 875
       }
     }
   },
   "by_dataset": {
-    "gsm8k": 1431,
-    "hendrycks_math": 905,
-    "ncert_math": 1006,
-    "svamp": 408,
+    "gsm8k": 1465,
+    "ncert_math": 986,
+    "svamp": 407,
+    "hendrycks_math": 892,
     "aqua_rat": 1250,
-    "camel_physics": 2377,
-    "osr_physics_open": 1373,
-    "ai2_arc": 709,
-    "osr_physics": 541,
-    "camel_biology": 1905,
-    "osr_biology_open": 1845,
+    "camel_physics": 2445,
+    "osr_physics_open": 1305,
+    "ai2_arc": 694,
+    "osr_physics": 556,
+    "camel_biology": 1920,
+    "osr_biology_open": 1830,
     "osr_biology": 1250,
-    "camel_chemistry": 2070,
-    "osr_chemistry_open": 1680,
+    "camel_chemistry": 2102,
+    "osr_chemistry_open": 1648,
     "osr_chemistry": 1250,
-    "medical_o1": 1249,
+    "medical_o1": 1288,
     "medquad": 1047,
     "pubmedqa": 654,
-    "medqa_open": 800,
-    "medmcqa": 957,
-    "medqa": 293,
-    "code_alpaca": 2479,
-    "magicoder": 1653,
-    "taco_verified": 800,
+    "medqa_open": 761,
+    "medmcqa": 936,
+    "medqa": 314,
+    "magicoder": 1667,
     "mbpp_train": 68,
-    "race_high_open": 1515,
-    "triviaqa": 1665,
-    "hotpotqa": 570,
-    "hellaswag": 667,
-    "race_high": 583,
-    "finance_alpaca": 1579,
-    "finqa": 530,
-    "legal_qa": 1627,
+    "taco_verified": 798,
+    "code_alpaca": 2467,
+    "hotpotqa": 552,
+    "race_high_open": 1547,
+    "triviaqa": 1651,
+    "hellaswag": 657,
+    "race_high": 593,
+    "finance_alpaca": 1650,
+    "finqa": 547,
+    "legal_qa": 1539,
     "legalbench": 14,
     "case_hold": 1250
   },
